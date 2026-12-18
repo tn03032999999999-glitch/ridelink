@@ -148,18 +148,34 @@
 
     // Init Leaflet Map
     map = L.map('map').setView([riderPos.lat, riderPos.lon], 14);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap'
     }).addTo(map);
+    const tp = map.getPane('tilePane');
+    if (tp) tp.style.filter = 'invert(100%) hue-rotate(180deg) brightness(90%) contrast(90%)';
     riderMarker = L.circleMarker([riderPos.lat, riderPos.lon], {
       radius: 8, color: '#ffffff', fillColor: '#3b82f6', fillOpacity: 1, weight: 2
     }).addTo(map);
 
+    // Auto-detect current GPS position on startup (when on HTTPS)
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(pos => {
+        riderPos.lat = pos.coords.latitude;
+        riderPos.lon = pos.coords.longitude;
+        riderMarker.setLatLng([riderPos.lat, riderPos.lon]);
+        map.setView([riderPos.lat, riderPos.lon], 15);
+        document.getElementById('gpsStatus').innerText = 'GPS: Đã định vị';
+      }, () => {}, { enableHighAccuracy: true, timeout: 8000 });
+    }
+
     // BLE Connect
     document.getElementById('btnConnect').onclick = async () => {
+      if (!navigator.bluetooth) {
+        return alert('Trình duyệt này (Safari/Chrome iOS) không hỗ trợ Bluetooth! Hãy tải app "Bluefy" trên App Store rồi mở link này bằng Bluefy.');
+      }
       try {
         bleDevice = await navigator.bluetooth.requestDevice({
-          filters: [{ namePrefix: 'RideLink' }],
+          filters: [{ services: [SERVICE_UUID] }, { namePrefix: 'RideLink' }],
           optionalServices: [SERVICE_UUID]
         });
         bleDevice.addEventListener('gattserverdisconnected', () => {
