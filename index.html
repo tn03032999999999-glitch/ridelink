@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>RideLink Vietnam — CYD Companion</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b0e11;
+      --card: #15191e;
+      --border: #262c34;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --green: #10b981;
+      --blue: #3b82f6;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--border);
+    }
+    .brand { font-weight: 800; font-size: 18px; letter-spacing: 0.5px; }
+    .brand span { color: var(--green); }
+    .btn {
+      background: var(--green); color: #042f1e; border: none; border-radius: 8px;
+      padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 13px;
+    }
+    .btn.secondary { background: #232a33; color: var(--text); border: 1px solid var(--border); }
+    .btn.danger { background: var(--red); color: #fff; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    main { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .status-dot { width: 10px; height: 10px; border-radius: 50%; background: #f59e0b; display: inline-block; margin-right: 6px; }
+    .status-dot.ok { background: var(--green); }
+    .tabs { display: flex; gap: 6px; }
+    .tab-btn {
+      flex: 1; padding: 8px; border-radius: 8px; border: 1px solid var(--border);
+      background: #1c2229; color: var(--muted); font-weight: 700; cursor: pointer; font-size: 12px;
+    }
+    .tab-btn.active { background: var(--green); color: #042f1e; border-color: var(--green); }
+    .search-box { display: flex; gap: 8px; margin-bottom: 8px; }
+    input[type="text"] {
+      flex: 1; background: #0f1317; border: 1px solid var(--border); color: var(--text);
+      padding: 10px 12px; border-radius: 8px; font-size: 14px; outline: none;
+    }
+    input[type="text"]:focus { border-color: var(--green); }
+    #map { height: 260px; border-radius: 10px; border: 1px solid var(--border); z-index: 1; }
+    .results { max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+    .result-item {
+      padding: 8px 10px; background: #1c2229; border-radius: 6px; cursor: pointer; font-size: 13px;
+    }
+    .result-item:hover { background: #262f3a; }
+    .telemetry { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+    .tel-box { background: #0f1317; border-radius: 8px; padding: 8px; border: 1px solid var(--border); }
+    .tel-val { font-size: 18px; font-weight: 800; color: var(--green); }
+    .tel-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .muted { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">RIDE<span>LINK</span> <span style="font-size:11px;color:var(--muted)">VN</span></div>
+    <button id="btnConnect" class="btn">Kết nối CYD (BLE)</button>
+  </header>
+
+  <main>
+    <!-- Connection & HUD Tab Control -->
+    <div class="card">
+      <div class="row" style="margin-bottom: 10px;">
+        <div><span id="bleDot" class="status-dot"></span><span id="bleStatus">Chưa kết nối RideLink_CYD</span></div>
+        <span class="muted" id="gpsStatus">GPS: Đang chờ</span>
+      </div>
+      <div class="tabs">
+        <button class="tab-btn active" onclick="setHudTab(0, this)">HOME</button>
+        <button class="tab-btn" onclick="setHudTab(1, this)">NAV (BẢN ĐỒ)</button>
+        <button class="tab-btn" onclick="setHudTab(2, this)">MÃ QR</button>
+      </div>
+    </div>
+
+    <!-- Vietnam Search & Map -->
+    <div class="card">
+      <div class="search-box">
+        <input type="text" id="searchInput" placeholder="Tìm địa điểm tại Việt Nam (vd: Thảo Cầm Viên)..." value="Thảo Cầm Viên Sài Gòn" />
+        <button class="btn" onclick="searchVietnam()">Tìm</button>
+      </div>
+      <div id="searchResults" class="results"></div>
+      <div id="map"></div>
+      <div class="row" style="margin-top: 10px;">
+        <button id="btnStartGps" class="btn" onclick="startRealGps()">Dẫn đường GPS thật</button>
+        <button id="btnSim" class="btn secondary" onclick="toggleSimulation()">Chạy thử (Demo)</button>
+        <button class="btn danger" onclick="stopNavigation()">Dừng</button>
+      </div>
+    </div>
+
+    <!-- Live Telemetry -->
+    <div class="card">
+      <div class="telemetry">
+        <div class="tel-box">
+          <div class="tel-val" id="uiSpeed">0</div>
+          <div class="tel-lbl">Tốc độ (km/h)</div>
+        </div>
+        <div class="tel-box">
+          <div class="tel-val" id="uiRemDist">--</div>
+          <div class="tel-lbl">Còn lại</div>
+        </div>
+        <div class="tel-box">
+          <div class="tel-val" id="uiRemTime">--</div>
+          <div class="tel-lbl">Thời gian</div>
+        </div>
+      </div>
+      <div class="muted" id="uiTurnText" style="margin-top: 8px; text-align: center;">Chưa có lộ trình</div>
+    </div>
+
+    <!-- QR Pay Sync -->
+    <div class="card">
+      <div class="muted" style="margin-bottom: 6px;">Đồng bộ Mã QR lên màn hình CYD</div>
+      <div class="search-box" style="margin-bottom: 0;">
+        <input type="text" id="qrInput" placeholder="Dán chuỗi VietQR / Link / Nội dung QR..." />
+        <button class="btn" onclick="sendQr()">Gửi QR</button>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const SERVICE_UUID    = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+    const CHAR_STATE_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+    const CHAR_MAP_UUID   = "beb5483e-36e1-4688-b7f5-ea07361b26a9";
+    const CHAR_CMD_UUID   = "beb5483e-36e1-4688-b7f5-ea07361b26aa";
+
+    let bleDevice = null, stateChar = null, mapChar = null;
+    let currentTab = 0;
+    let map, riderMarker, routeLayer;
+    let riderPos = { lat: 10.8442, lon: 106.7945, hdg: 0, spd: 0 }; // Default: Tăng Nhơn Phú, TP.HCM
+    let activeRoute = []; // [[lat, lon], ...]
+    let routeSteps = [];
+    let nearbyRoads = []; // [[[lat, lon], ...], ...]
+    let lastRoadFetchPos = null;
+    let simTimer = null, simIdx = 0, gpsWatchId = null;
+    let weatherInfo = { temp: 29, text: "Quang đãng", loc: "Việt Nam" };
+
+    // Init Leaflet Map
+    map = L.map('map').setView([riderPos.lat, riderPos.lon], 14);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+    riderMarker = L.circleMarker([riderPos.lat, riderPos.lon], {
+      radius: 8, color: '#ffffff', fillColor: '#3b82f6', fillOpacity: 1, weight: 2
+    }).addTo(map);
+
+    // BLE Connect
+    document.getElementById('btnConnect').onclick = async () => {
+      try {
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: 'RideLink' }],
+          optionalServices: [SERVICE_UUID]
+        });
+        bleDevice.addEventListener('gattserverdisconnected', () => {
+          document.getElementById('bleDot').classList.remove('ok');
+          document.getElementById('bleStatus').innerText = 'Đã ngắt kết nối';
+          stateChar = null; mapChar = null;
+        });
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        stateChar = await service.getCharacteristic(CHAR_STATE_UUID);
+        mapChar   = await service.getCharacteristic(CHAR_MAP_UUID);
+        const cmdChar = await service.getCharacteristic(CHAR_CMD_UUID);
+        await cmdChar.startNotifications();
+        cmdChar.addEventListener('characteristicvaluechanged', (e) => {
+          const txt = new TextDecoder().decode(e.target.value);
+          if (txt.startsWith('T|')) {
+            const idx = parseInt(txt.split('|')[1], 10);
+            if (!isNaN(idx)) highlightTabBtn(idx);
+          }
+        });
+
+        document.getElementById('bleDot').classList.add('ok');
+        document.getElementById('bleStatus').innerText = 'Đã kết nối: ' + bleDevice.name;
+        await fetchWeather(riderPos.lat, riderPos.lon);
+        sendStateUpdate();
+      } catch (err) {
+        alert('Lỗi BLE: ' + err.message);
+      }
+    };
+
+    function highlightTabBtn(idx) {
+      currentTab = idx;
+      document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
+    }
+
+    function setHudTab(idx, btn) {
+      highlightTabBtn(idx);
+      sendStateUpdate();
+    }
+
+    // Search anywhere in Vietnam via Nominatim
+    async function searchVietnam() {
+      const q = document.getElementById('searchInput').value.trim();
+      if (!q) return;
+      const resBox = document.getElementById('searchResults');
+      resBox.innerHTML = '<div class="muted">Đang tìm kiếm...</div>';
+      const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=vn&limit=5&q=${encodeURIComponent(q)}`;
+      const r = await fetch(url);
+      const data = await r.json();
+      resBox.innerHTML = '';
+      if (!data.length) {
+        resBox.innerHTML = '<div class="muted">Không tìm thấy địa điểm.</div>';
+        return;
+      }
+      data.forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'result-item';
+        div.innerText = item.display_name;
+        div.onclick = () => {
+          resBox.innerHTML = '';
+          buildRoute(riderPos.lat, riderPos.lon, parseFloat(item.lat), parseFloat(item.lon));
+        };
+        resBox.appendChild(div);
+      });
+    }
+
+    // Build full Vietnam route via OSRM
+    async function buildRoute(sLat, sLon, eLat, eLon) {
+      const url = `https://router.project-osrm.org/route/v1/driving/${sLon},${sLat};${eLon},${eLat}?overview=full&geometries=geojson&steps=true`;
+      const r = await fetch(url);
+      const data = await r.json();
+      if (!data.routes || !data.routes.length) {
+        alert('Không tìm được đường đi!');
+        return;
+      }
+      const route = data.routes[0];
+      activeRoute = route.geometry.coordinates.map(c => [c[1], c[0]]);
+      routeSteps = route.legs[0].steps;
+
+      if (routeLayer) map.removeLayer(routeLayer);
+      routeLayer = L.polyline(activeRoute, { color: '#3b82f6', weight: 5 }).addTo(map);
+      map.fitBounds(routeLayer.getBounds(), { padding: [20, 20] });
+
+      const km = (route.distance / 1000).toFixed(1) + ' km';
+      const mins = Math.round(route.duration / 60) + ' p';
+      document.getElementById('uiRemDist').innerText = km;
+      document.getElementById('uiRemTime').innerText = mins;
+
+      highlightTabBtn(1); // Auto switch to NAV
+      await fetchNearbyRoads(sLat, sLon);
+      updateNavTelemetry();
+    }
+
+    // Fetch surrounding OSM roads via Overpass API for vector mini-map
+    async function fetchNearbyRoads(lat, lon) {
+      if (lastRoadFetchPos && haversine(lat, lon, lastRoadFetchPos.lat, lastRoadFetchPos.lon) < 350) return;
+      lastRoadFetchPos = { lat, lon };
+      try {
+        const q = `[out:json][timeout:10];way(around:450,${lat},${lon})["highway"];out geom;`;
+        const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: q });
+        const data = await r.json();
+        nearbyRoads = (data.elements || []).slice(0, 18).map(w => ({
+          m: ['primary', 'secondary', 'trunk'].includes(w.tags?.highway),
+          pts: (w.geometry || []).map(g => [g.lat, g.lon])
+        }));
+      } catch (e) { console.warn('Overpass skip:', e); }
+    }
+
+    async function fetchWeather(lat, lon) {
+      try {
+        const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`);
+        const d = await r.json();
+        if (d.current_weather) {
+          weatherInfo.temp = Math.round(d.current_weather.temperature);
+          const code = d.current_weather.weathercode;
+          weatherInfo.text = code <= 1 ? 'Quang đãng' : code <= 3 ? 'Có mây' : 'Có mưa';
+        }
+      } catch {}
+    }
+
+    // Real GPS Tracking
+    function startRealGps() {
+      stopNavigation();
+      if (!navigator.geolocation) return alert('Trình duyệt không hỗ trợ GPS');
+      gpsWatchId = navigator.geolocation.watchPosition(async pos => {
+        riderPos.lat = pos.coords.latitude;
+        riderPos.lon = pos.coords.longitude;
+        riderPos.spd = pos.coords.speed ? Math.round(pos.coords.speed * 3.6) : 0;
+        if (pos.coords.heading !== null && !isNaN(pos.coords.heading)) riderPos.hdg = pos.coords.heading;
+        document.getElementById('gpsStatus').innerText = 'GPS: Tốt';
+        riderMarker.setLatLng([riderPos.lat, riderPos.lon]);
+        map.panTo([riderPos.lat, riderPos.lon]);
+        await fetchNearbyRoads(riderPos.lat, riderPos.lon);
+        updateNavTelemetry();
+      }, err => {
+        document.getElementById('gpsStatus').innerText = 'GPS lỗi: ' + err.message;
+      }, { enableHighAccuracy: true, maximumAge: 1000 });
+    }
+
+    // Demo Simulation along the active Vietnam route
+    function toggleSimulation() {
+      if (simTimer) { clearInterval(simTimer); simTimer = null; return; }
+      if (activeRoute.length < 2) return alert('Hãy tìm và chọn 1 tuyến đường trước!');
+      simIdx = 0;
+      simTimer = setInterval(async () => {
+        if (simIdx >= activeRoute.length - 1) { stopNavigation(); return; }
+        const p0 = activeRoute[simIdx];
+        const p1 = activeRoute[simIdx + 1];
+        riderPos.lat = p0[0];
+        riderPos.lon = p0[1];
+        riderPos.hdg = bearing(p0[0], p0[1], p1[0], p1[1]);
+        riderPos.spd = 45 + Math.round(Math.random() * 15);
+        riderMarker.setLatLng([riderPos.lat, riderPos.lon]);
+        map.panTo([riderPos.lat, riderPos.lon]);
+        await fetchNearbyRoads(riderPos.lat, riderPos.lon);
+        updateNavTelemetry();
+        simIdx++;
+      }, 600);
+    }
+
+    function stopNavigation() {
+      if (simTimer) { clearInterval(simTimer); simTimer = null; }
+      if (gpsWatchId !== null) { navigator.geolocation.clearWatch(gpsWatchId); gpsWatchId = null; }
+      riderPos.spd = 0;
+      sendStateUpdate();
+    }
+
+    function updateNavTelemetry() {
+      document.getElementById('uiSpeed').innerText = riderPos.spd;
+      let nextStep = routeSteps[0] || { name: 'Đang dẫn đường', distance: 0, maneuver: { type: 'straight' } };
+      // Find closest upcoming step
+      for (const st of routeSteps) {
+        if (st.maneuver && st.maneuver.location) {
+          const d = haversine(riderPos.lat, riderPos.lon, st.maneuver.location[1], st.maneuver.location[0]);
+          if (d > 15 && d < 1500) { nextStep = { ...st, distTo: Math.round(d) }; break; }
+        }
+      }
+      const turnDist = nextStep.distTo ? `${nextStep.distTo} m` : `${Math.round(nextStep.distance)} m`;
+      const street = nextStep.name || 'Đường phía trước';
+      document.getElementById('uiTurnText').innerText = `${turnDist} → ${street}`;
+
+      sendStateUpdate(turnDist, street, mapManeuver(nextStep.maneuver?.type, nextStep.maneuver?.modifier));
+      sendMapVectors();
+    }
+
+    function mapManeuver(type, mod) {
+      if (type === 'arrive') return 6;
+      if (mod && mod.includes('slight left')) return 3;
+      if (mod && mod.includes('slight right')) return 4;
+      if (mod && mod.includes('left')) return 1;
+      if (mod && mod.includes('right')) return 2;
+      return 0;
+    }
+
+    async function sendStateUpdate(turnDist = '260 m', turnStreet = 'Đang chờ lộ trình', turnType = 0) {
+      if (!stateChar) return;
+      const now = new Date();
+      const days = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+      const timeStr = now.toTimeString().slice(0, 5);
+      const dateStr = `${days[now.getDay()]} • ${String(now.getDate()).padStart(2,'0')}/${String(now.getMonth()+1).padStart(2,'0')}/${now.getFullYear()}`;
+      let batt = 90;
+      if (navigator.getBattery) {
+        try { const b = await navigator.getBattery(); batt = Math.round(b.level * 100); } catch {}
+      }
+
+      const clean = (s) => String(s || '').replace(/\|/g, ' ');
+      const pkt = [
+        'S', timeStr, dateStr, batt, 100,
+        clean(weatherInfo.loc), weatherInfo.temp, clean(weatherInfo.text),
+        riderPos.spd, 50, turnType, clean(turnDist), clean(turnStreet),
+        clean(document.getElementById('uiRemDist').innerText),
+        clean(document.getElementById('uiRemTime').innerText),
+        currentTab
+      ].join('|');
+
+      try {
+        await stateChar.writeValueWithoutResponse(new TextEncoder().encode(pkt));
+      } catch (e) { console.warn('BLE state err:', e); }
+    }
+
+    async function sendMapVectors() {
+      if (!mapChar) return;
+      const toLocal = (lat, lon) => {
+        const dy = Math.round((lat - riderPos.lat) * 111320);
+        const dx = Math.round((lon - riderPos.lon) * 111320 * Math.cos(riderPos.lat * Math.PI / 180));
+        return `${dx},${dy}`;
+      };
+
+      const rPts = activeRoute
+        .map(p => {
+          const dy = Math.round((p[0] - riderPos.lat) * 111320);
+          const dx = Math.round((p[1] - riderPos.lon) * 111320 * Math.cos(riderPos.lat * Math.PI / 180));
+          return { dx, dy };
+        })
+        .filter(p => Math.abs(p.dx) < 500 && Math.abs(p.dy) < 500)
+        .slice(0, 22)
+        .map(p => `${p.dx},${p.dy}`)
+        .join(';');
+
+      const wArr = nearbyRoads.slice(0, 8).map(r => {
+        const pts = r.pts.filter((_, i) => i % 2 === 0).slice(0, 7).map(p => toLocal(p[0], p[1]));
+        if (pts.length < 2) return null;
+        return `${r.m ? 1 : 0}:${pts.join(';')}`;
+      }).filter(Boolean).join('~');
+
+      const pkt = `M|${Math.round(riderPos.hdg)}|${rPts}|${wArr}`;
+      try {
+        await mapChar.writeValueWithoutResponse(new TextEncoder().encode(pkt));
+      } catch (e) { console.warn('BLE map err:', e); }
+    }
+
+    async function sendQr() {
+      const qrTxt = document.getElementById('qrInput').value.trim();
+      if (!stateChar) return alert('Chưa kết nối BLE với CYD!');
+      if (!qrTxt) return alert('Vui lòng nhập nội dung QR!');
+      const qr = qrcode(0, 'L');
+      qr.addData(qrTxt);
+      qr.make();
+      const sz = qr.getModuleCount();
+      let hex = '', nibble = 0, bits = 0;
+      for (let y = 0; y < sz; y++) {
+        for (let x = 0; x < sz; x++) {
+          nibble = (nibble << 1) | (qr.isDark(y, x) ? 1 : 0);
+          bits++;
+          if (bits === 4) { hex += nibble.toString(16); nibble = 0; bits = 0; }
+        }
+      }
+      if (bits > 0) hex += (nibble << (4 - bits)).toString(16);
+      highlightTabBtn(2);
+      await stateChar.writeValueWithoutResponse(new TextEncoder().encode(`Q|${sz}|${hex}|QR PAY`));
+    }
+
+    function haversine(lat1, lon1, lat2, lon2) {
+      const R = 6371000, dLat = (lat2 - lat1) * Math.PI / 180, dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+    function bearing(lat1, lon1, lat2, lon2) {
+      const y = Math.sin((lon2-lon1)*Math.PI/180)*Math.cos(lat2*Math.PI/180);
+      const x = Math.cos(lat1*Math.PI/180)*Math.sin(lat2*Math.PI/180) - Math.sin(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.cos((lon2-lon1)*Math.PI/180);
+      return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+    }
+  </script>
+</body>
+</html>
